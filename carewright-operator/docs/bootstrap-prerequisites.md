@@ -93,9 +93,9 @@ Bootstrap does not silently rewrite or delete an existing platform or its data.
 
 Run the deployment examples below from the **monorepo root**.
 
-For a fresh namespace with ODF/Multicloud Object Gateway (MCG) already installed,
-put the LLM key in a local file outside this repository and run. The default
-storage backend on OpenShift is **ODF**, not a new MinIO server:
+For a fresh namespace, put the LLM key in a local file outside this repository
+and run. The default storage backend is **MinIO on both OpenShift and Kubernetes**,
+matching the checked-in OpenShift walkthrough and pipeline overlay:
 
 ```sh
 OPENSHELL_DEV_INSECURE=1 \
@@ -107,23 +107,25 @@ carewright-operator/scripts/bootstrap-prerequisites.sh --namespace jrao-carewrig
 
 ## Storage backend selection
 
-`ARTIFACT_STORE_BACKEND=auto` (the default) selects **MinIO on Kubernetes** and
-**ODF/NooBaa S3 on OpenShift**. Set `ARTIFACT_STORE_BACKEND=minio` explicitly to
-retain the previous MinIO behavior on OpenShift. `odf` on plain Kubernetes is
-rejected; bootstrap does not install ODF, emulate it, or silently fall back to
-MinIO when ODF is missing or unhealthy. A StorageClass is still needed by sandbox
-workspaces even when artifact storage uses ODF.
+`ARTIFACT_STORE_BACKEND=auto` (the default) selects **MinIO on both Kubernetes
+and OpenShift**. ODF/NooBaa S3 is opt-in with `ARTIFACT_STORE_BACKEND=odf` and
+requires an existing healthy ODF/Multicloud Object Gateway installation. The ODF
+path has mock regression coverage but has **not yet been live-validated on
+OpenShift**; keep it opt-in until that validation is complete. `odf` on plain
+Kubernetes is rejected; bootstrap does not install ODF, emulate it, or silently
+fall back to MinIO when explicit ODF selection fails. A StorageClass is still
+needed by sandbox workspaces even when artifact storage uses ODF.
 
 | Setting | Default / purpose |
 | --- | --- |
-| `ARTIFACT_STORE_BACKEND` | `auto`, `minio`, or `odf` |
+| `ARTIFACT_STORE_BACKEND` | `auto` (MinIO on both platforms), `minio`, or explicit `odf` |
 | `ODF_NAMESPACE` | `openshift-storage`; namespace containing the existing NooBaa system |
 | `ODF_ACCOUNT_NAME` | Target CareWright namespace; dedicated NooBaaAccount created in `ODF_NAMESPACE` |
 | `ODF_BACKING_STORE` | `noobaa-default-backing-store`; must be `Ready` with mode `OPTIMAL` |
 | `ODF_S3_ENDPOINT` | `http://s3.<ODF_NAMESPACE>.svc.cluster.local:80`; override with a bare S3 origin |
 | `ARTIFACT_BUCKET` / `PHI_BUCKET` | `cpg-artifacts` / `cpg-phi`; use unique names on shared ODF systems |
 | `MINIO_IMAGE` | Explicit MinIO server / ODF S3-client image override; otherwise select a pinned amd64/arm64 default from cluster node architecture. Must include `/usr/bin/mc` and a shell. Mixed clusters require a suitable explicit image. |
-| `MINIO_IMAGE_ARM64` | Override only the pinned native ARM64 default, for example with a reviewed Carewright mirror. |
+| `MINIO_IMAGE_ARM64` | Override only the pinned native ARM64 Carewright mirror. |
 
 ### ODF account, buckets, and verification
 
@@ -161,6 +163,7 @@ change bucket policies. For another namespace on a shared ODF system, choose
 unoccupied bucket names, for example:
 
 ```sh
+ARTIFACT_STORE_BACKEND=odf \
 ARTIFACT_BUCKET=carewright-dev-artifacts \
 PHI_BUCKET=carewright-dev-phi \
 OPENSHELL_DEV_INSECURE=1 \
@@ -196,8 +199,8 @@ does not rewrite CRs, copy existing objects, remove MinIO/PVCs, delete accounts 
 migrate credentials/providers already used by running pipelines. Existing MinIO
 resources and the `carewright-minio` profile/Secret remain available for an
 explicit rollback. The checked-in `jrao-carewright` overlay still references
-MinIO: use the explicit MinIO override for that unchanged walkthrough, or edit
-both CRs to match the ODF output before applying them. Do not switch only the
+MinIO, matching the default on both platforms. If opting into ODF, edit both
+CRs to match the ODF output before applying them. Do not switch only the
 URL while keeping MinIO credentials.
 
 ## Kubernetes / Kind prerequisites example
@@ -246,7 +249,7 @@ For a **fresh manifest-based install**:
 | --- | --- |
 | `SONATAFLOW_NODE_ARCH` | Auto-selects a homogeneous `amd64` or `arm64` cluster. Mixed clusters require an explicit available `amd64` or `arm64` target; unsupported architectures fail closed. |
 | `SONATAFLOW_OPERATOR_IMAGE_AMD64` | Required reviewed amd64 controller image. No default is invented under an unpublished Carewright mirror or Docker Hub. |
-| `SONATAFLOW_OPERATOR_IMAGE_ARM64` | Defaults to the user-requested unofficial SonataFlow **10.2.0** rebuild, `quay.io/jrao/sonataflow-operator@sha256:297050432f231e9a4d0e77f094f9c2f5ea84ad7e763bef0454a3b7c71d43cc37`. Override for a reviewed Carewright mirror or another compatible release. |
+| `SONATAFLOW_OPERATOR_IMAGE_ARM64` | Defaults to the public Carewright mirror of the unofficial SonataFlow **10.2.0** rebuild, `quay.io/carewright/sonataflow-operator@sha256:297050432f231e9a4d0e77f094f9c2f5ea84ad7e763bef0454a3b7c71d43cc37`. Override for another reviewed compatible release. |
 | `SONATAFLOW_RBAC_PROXY_IMAGE` | Required reviewed multiarch or target-architecture proxy image. Do not retain the unavailable `gcr.io/kubebuilder/kube-rbac-proxy:v0.13.1`. |
 
 The rendered Deployment gets Linux/selected-architecture node selectors, keeping
@@ -261,16 +264,25 @@ names `manager` and `kube-rbac-proxy` and match the selected controller's
 CRD/config/runtime version. The built-in ARM64 image is **10.2.0 only**, not a
 version-independent substitute for arbitrary installers.
 
-**Registry access remains required.** The user made the `jrao` SonataFlow
-rebuild public; an anonymous pull of its immutable digest was verified on
-December 11, 2026 using an explicitly empty auth file. That image no longer
-requires a pull Secret. Other private mirrors still need a valid pull Secret
-reference in the reviewed installer (and the Secret in its controller namespace).
-Bootstrap does not copy local Podman logins, create registry credentials, change
-visibility, or install emulation. See the
-[ARM64 build record](../../dev_docs/spikes/sonataflow-arm64-build.md) for provenance
-and the proxy digest validated in the isolated Kind test; that upstream-image
-exception is not a production default or a Carewright mirror.
+**Registry access remains required.** The three pinned bootstrap image defaults
+are published under `quay.io/carewright`; the immutable references are listed
+below. They are digest-preserving copies of the previously tested images, not
+new builds. On **December 15, 2026**, all three were pulled from these mirrors
+with `skopeo copy --src-no-creds --all --preserve-digests`; the downloaded
+manifest SHA-256 values matched the pins, and image configs reported the expected
+Linux architectures. These registry checks are not new cluster/runtime tests.
+Other private overrides still need valid pull Secrets;
+bootstrap does not copy local Podman logins, create registry credentials, change
+repository visibility, or install emulation. The separate RBAC proxy still
+requires an explicit reviewed image; mirroring the controller does not supply it.
+See the [ARM64 build record](../../dev_docs/spikes/sonataflow-arm64-build.md)
+for provenance and the proxy digest used in the isolated Kind test.
+
+| Default | Platform | Immutable reference |
+| --- | --- | --- |
+| MinIO | Linux/amd64 | `quay.io/carewright/minio@sha256:9c25bac3d44ef57943e1ed9ca808a6c6c04d128a5e38937db6818a16a4aa5473` |
+| MinIO native rebuild | Linux/arm64 | `quay.io/carewright/minio@sha256:2f38488b47178bdf5f553fe46e0c85ee54bb61217263c8f0e4f1e2aa8e3eb4f0` |
+| SonataFlow 10.2.0 native rebuild | Linux/arm64 | `quay.io/carewright/sonataflow-operator@sha256:297050432f231e9a4d0e77f094f9c2f5ea84ad7e763bef0454a3b7c71d43cc37` |
 
 **OpenShift OLM and preinstalled controllers:** their images are not rewritten.
 OLM retains vendor-managed controller/proxy selection and reconciliation; do not
@@ -309,7 +321,7 @@ carewright-operator/scripts/bootstrap-prerequisites.sh \
 The image references above are **placeholders, not claims that those mirrors
 have been published**. Supply reviewed artifacts that actually exist. Only the
 controller variable for the selected architecture is needed; omit the ARM64
-override only for the explicitly authorized `jrao`/10.2.0 test-image case.
+override only when using the pinned Carewright 10.2.0 ARM64 rebuild.
 Omit `SONATAFLOW_OPERATOR_MANIFEST` and image settings if the operator is already
 installed and ready.
 A fresh Kubernetes cluster without either option fails before namespace creation
@@ -393,14 +405,16 @@ non-Helm OpenShell gateway can be reused without being adopted into Helm; set
 stops with a conflict message when it cannot safely reuse a resource. The SonataFlow package, channel, and catalog source
 can be overridden with `SONATAFLOW_PACKAGE`, `SONATAFLOW_CHANNEL`, and
 `SONATAFLOW_SOURCE` if auto-discovery does not fit your cluster. The pinned MinIO defaults are architecture-specific. `amd64` retains the public
-`quay.io/jrao/minio` mirror digest from `RELEASE.2025-09-07T16-13-09Z`.
+`quay.io/carewright/minio` mirror digest from `RELEASE.2025-09-07T16-13-09Z`.
 A homogeneous `arm64` cluster automatically selects the native ARM64 rebuild
 with MinIO `RELEASE.2025-10-15T17-29-55Z` and bundled `mc` at
-`quay.io/jrao/minio@sha256:2f38488b47178bdf5f553fe46e0c85ee54bb61217263c8f0e4f1e2aa8e3eb4f0`;
-anonymous pulling and the actual MinIO bootstrap functions were verified on
-ARM64 Kind. This is not multiarch and does not replace the amd64 default.
+`quay.io/carewright/minio@sha256:2f38488b47178bdf5f553fe46e0c85ee54bb61217263c8f0e4f1e2aa8e3eb4f0`.
+The identical image content at its original registry location passed the actual
+MinIO bootstrap functions on ARM64 Kind; the Carewright mirror passed anonymous
+pulling on December 15 as recorded above. This is not multiarch and does not
+replace the amd64 default.
 `MINIO_IMAGE` overrides selection explicitly; `MINIO_IMAGE_ARM64` overrides only
-the native ARM64 default (for example, with a reviewed Carewright mirror).
+the native ARM64 default.
 Overrides must contain `/usr/bin/mc` for bucket initialization. Mixed or
 unsupported node inventories require an explicit image supporting all eligible
 Linux nodes; bootstrap will not silently choose one single-architecture image.
@@ -460,6 +474,53 @@ Routes. Those are the operator's responsibility after bootstrap. The checked-in
 pipeline samples still use managed MinIO and externally registered LLM
 `credentialsProvider` names; change them to the printed external URL and
 `credentials` blocks before applying them with this bootstrap setup.
+
+## Removing an abandoned bootstrap environment
+
+Bootstrap has **no teardown or automatic rollback**. Deleting the application
+namespace is not a complete uninstall: ODF accounts/buckets and cluster-scoped
+operator resources can outlive it. Inventory actual names and installation
+sources first; shared or pre-existing resources must not be removed just because
+bootstrap reused them.
+
+1. Back up any artifacts, PHI, workspace/PVC data, and credentials needed for
+   recovery under your retention policy. Stop new runs, delete the pipeline CRs,
+   and wait for their SandboxRequests and finalizers to finish while the
+   CareWright operator, OpenShell gateway, and prerequisite controllers remain
+   running. Do not force-remove finalizers.
+2. Review the inventory below. Remove only resources dedicated to the abandoned
+   environment after confirming no other namespace or application uses them.
+   Uninstall its OpenShell Helm release before removing its namespace. Inspect
+   PVC/PV reclaim policies: deleting a namespace can destroy local MinIO and
+   sandbox data, while a retained PV may require separate administrator cleanup.
+3. Remove shared controllers/cluster-scoped resources **last**, and only if they
+   were installed for this environment and no users remain. CRD deletion deletes
+   custom resources cluster-wide; it is not namespace cleanup. Do not run a bulk
+   delete against the supplied installer without reviewing every object.
+
+| Location | Objects to inventory and removal considerations |
+| --- | --- |
+| Application namespace | `SonataFlowPlatform`, bootstrap MinIO Deployment/Service/`minio-data` PVC and optional console Route, OpenShell Helm release/workspace PVCs, service proxy Deployment/Service/NetworkPolicy, bootstrap credential Secrets, and any failed `carewright-odf-buckets-*` Jobs. Namespace deletion does not clean up the rows below. |
+| `ODF_NAMESPACE` (default `openshift-storage`), **ODF opt-in only** | Dedicated `NooBaaAccount` named `ODF_ACCOUNT_NAME` (default: app namespace), labelled `app.kubernetes.io/managed-by=carewright-bootstrap` and `carewright.io/namespace=<app-namespace>`; its generated `noobaa-account-<account>` Secret. Confirm account ownership and all bucket consumers. Decide retention/removal of `ARTIFACT_BUCKET` and `PHI_BUCKET` through the supported ODF/S3 procedure **before** deleting/revoking the account. Buckets are not OBC-managed; do not assume account or namespace deletion removes their data. Verify the generated Secret's lifecycle after account removal; never delete a reused/shared Secret. The app namespace's copied `carewright-odf-credentials` Secret is not the source account. Do not remove the shared NooBaa system, backing store, S3 Service, or ODF installation. |
+| SonataFlow manifest installation (Kubernetes or explicit manifest on OpenShift) | Exact resources in the reviewed `SONATAFLOW_OPERATOR_MANIFEST`: controller Deployment/configuration/ServiceAccounts and namespaced RBAC in `SONATAFLOW_OPERATOR_NAMESPACE` (default `sonataflow-operator-system`), plus ClusterRoles, ClusterRoleBindings and SonataFlow CRDs, including `sonataflows.sonataflow.org` and `sonataflowplatforms.sonataflow.org`. Names depend on the supplied installer. Inspect SonataFlow resources and controller use across **all** namespaces before removing anything. |
+| OpenShift OLM installation | If installed solely for this environment, review the `carewright-sonataflow` Subscription, installed CSV, OperatorGroup and operator namespace (`openshift-serverless-logic` by default) through the supported OLM uninstall procedure. A reused Subscription/OperatorGroup is not bootstrap-owned. OLM uninstall may leave CRDs and operands; inventory them separately and preserve shared installations. |
+| Agent Sandbox installation | `agent-sandbox-system` controller/workloads, RBAC and CRDs from the pinned or supplied `AGENT_SANDBOX_MANIFEST`, including `sandboxes.agents.x-k8s.io`. Remove only after all sandboxes in all namespaces are gone and no other users remain. |
+| OpenShift access grants | Review bootstrap-added `privileged` SCC access for the gateway sandbox ServiceAccount and `system:image-puller` grants for that sandbox/default ServiceAccount in `IMAGE_SOURCE_NAMESPACE`. Remove only the abandoned namespace's subjects; never delete shared SCCs or role bindings wholesale. |
+
+Use the **same explicit kubeconfig/context** as installation for inventory and
+any administrator-approved removal. Metadata-only inventory examples (substitute
+the actual context/namespaces/account; do not dump Secret data):
+
+```sh
+kubectl --context <target-context> -n <app-namespace> get sandboxrequests,sonataflows,sonataflowplatforms,pvc
+kubectl --context <target-context> -n <odf-namespace> get noobaaaccounts.noobaa.io \
+  -l 'app.kubernetes.io/managed-by=carewright-bootstrap,carewright.io/namespace=<app-namespace>'
+kubectl --context <target-context> get sonataflows,sonataflowplatforms -A
+kubectl --context <target-context> get sandboxes.agents.x-k8s.io -A
+```
+
+These are inventory commands, not a teardown script. Do not display credentials
+or place them in shell arguments, tickets, or committed cleanup manifests.
 
 ## Application sessions and credentials
 

@@ -313,7 +313,7 @@ rest of A1 acceptance.
 ## December 11, 2026: SonataFlow controller ARM64 blocker resolved
 
 Built the exact Apache KIE 10.2.0 SonataFlow controller source for Linux/ARM64 and
-published a source-versioned community rebuild to `quay.io/jrao`, as explicitly
+published a source-versioned community rebuild to the personal registry, as explicitly
 requested by the user. The rebuilt controller plus a valid upstream ARM64 proxy
 reached **2/2 Ready with zero restarts** on `kind-kind`. An isolated synthetic
 `SonataFlowPlatform` reconciled to `Succeed=True` and was then cleaned up after
@@ -329,7 +329,8 @@ See [build, publication, verification and limitations](sonataflow-arm64-build.md
 ## December 11, 2026: native ARM64 MinIO image validated
 
 Built native static ARM64 MinIO and `mc` binaries and published a new versioned
-`quay.io/jrao/minio` tag/digest. The MinIO source is deliberately the patched
+image in the personal registry (now mirrored under `quay.io/carewright/minio`;
+see the December 15 follow-up below). The MinIO source is deliberately the patched
 `RELEASE.2025-10-15T17-29-55Z`, not the amd64 default's September 2025 release;
 the latter still needs a separate security update/review. See the
 [MinIO build and test record](minio-arm64-build.md) for provenance, the security
@@ -459,3 +460,17 @@ workflow-runtime or application/operator end-to-end testing. ODF was deliberatel
 not tested on Kubernetes. The gateway remains an unauthenticated, plaintext
 **development** configuration. The amd64 MinIO default's security update remains
 separate from this ARM64 result.
+
+## December 15, 2026: bootstrap review follow-up
+
+The three prerequisite image defaults (amd64/arm64 MinIO and arm64 SonataFlow)
+were copied byte-for-byte to public `quay.io/carewright` repositories with their
+immutable digests preserved. Anonymous full-image pulls from all three mirrors
+succeeded on December 15, with matching downloaded manifest hashes and expected
+Linux architectures. References in this record now point to those
+mirrors; the earlier Kind results used identical content at the original
+personal-registry locations. This publication update is not a new Kind or
+OpenShift validation run. Bootstrap now defaults to MinIO on **both** platforms;
+ODF remains explicit opt-in until live OpenShift validation is recorded. See the
+[bootstrap reference](../../carewright-operator/docs/bootstrap-prerequisites.md)
+for mirror digests and the inventory required to remove an abandoned environment.

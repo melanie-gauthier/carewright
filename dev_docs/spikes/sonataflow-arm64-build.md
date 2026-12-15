@@ -3,16 +3,25 @@
 **Date:** December 11, 2026. **Scope:** the SonataFlow prerequisite controller,
 not the CareWright application operator or full pipeline deployment.
 
+> **Registry follow-up — December 15, 2026:** the image was copied from the
+> original personal registry to the public `quay.io/carewright` mirror without
+> changing its digest or layers. Image references below now use that mirror;
+> the December 11 build/runtime validation describes the original publication
+> of the identical content, not a new cluster run against the mirror.
+> On December 15 the mirror also passed a complete anonymous pull with
+> `skopeo copy --src-no-creds --all --preserve-digests`; its downloaded manifest
+> hash and Linux/ARM64 config matched the pinned artifact.
+
 ## Published artifact
 
 ```text
-quay.io/jrao/sonataflow-operator:10.2.0-arm64-116e8d86d846-20261211
+quay.io/carewright/sonataflow-operator:10.2.0-arm64-116e8d86d846-20261211
 ```
 
 Immutable reference:
 
 ```text
-quay.io/jrao/sonataflow-operator@sha256:297050432f231e9a4d0e77f094f9c2f5ea84ad7e763bef0454a3b7c71d43cc37
+quay.io/carewright/sonataflow-operator@sha256:297050432f231e9a4d0e77f094f9c2f5ea84ad7e763bef0454a3b7c71d43cc37
 ```
 
 - Platform: **Linux/ARM64**; static `aarch64` ELF binary.
@@ -21,8 +30,8 @@ quay.io/jrao/sonataflow-operator@sha256:297050432f231e9a4d0e77f094f9c2f5ea84ad7e
 - Module: `packages/sonataflow-operator`.
 - Compiler: explicitly selected **Go 1.26.5**, cross-compiling from macOS ARM64.
 - This is an **unofficial community rebuild**, not an Apache-published ARM64 image.
-- Published using the user's explicit approval for `quay.io/jrao`. This does not
-  change the supported/default `quay.io/carewright` registry contract.
+- Originally published to the user-approved personal registry; the December 15
+  follow-up moved the default reference to the project registry without a rebuild.
 - Push succeeded and an authenticated pull of the immutable digest succeeded.
   **Initially, anonymous registry inspection was denied.** The user subsequently
   made the repository public; an anonymous pull of the immutable digest succeeded

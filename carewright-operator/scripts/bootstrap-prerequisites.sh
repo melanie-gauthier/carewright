@@ -16,8 +16,8 @@ release="${OPENSHELL_RELEASE:-}"
 openshell_version="${OPENSHELL_VERSION:-0.1.3}"
 openshell_port="${OPENSHELL_LOCAL_PORT:-18080}"
 service_proxy_image="${OPENSHELL_SERVICE_PROXY_IMAGE:-registry.access.redhat.com/ubi9/nginx-124:latest}"
-minio_image="${MINIO_IMAGE:-quay.io/jrao/minio@sha256:9c25bac3d44ef57943e1ed9ca808a6c6c04d128a5e38937db6818a16a4aa5473}"
-minio_image_arm64="${MINIO_IMAGE_ARM64:-quay.io/jrao/minio@sha256:2f38488b47178bdf5f553fe46e0c85ee54bb61217263c8f0e4f1e2aa8e3eb4f0}"
+minio_image="${MINIO_IMAGE:-quay.io/carewright/minio@sha256:9c25bac3d44ef57943e1ed9ca808a6c6c04d128a5e38937db6818a16a4aa5473}"
+minio_image_arm64="${MINIO_IMAGE_ARM64:-quay.io/carewright/minio@sha256:2f38488b47178bdf5f553fe46e0c85ee54bb61217263c8f0e4f1e2aa8e3eb4f0}"
 minio_node_arch=""
 minio_storage="${MINIO_STORAGE:-5Gi}"
 storage_class="${STORAGE_CLASS:-}"
@@ -46,7 +46,7 @@ sonataflow_operator_manifest="${SONATAFLOW_OPERATOR_MANIFEST:-}"
 sonataflow_operator_deployment="${SONATAFLOW_OPERATOR_DEPLOYMENT:-sonataflow-operator-controller-manager}"
 sonataflow_node_arch="${SONATAFLOW_NODE_ARCH:-}"
 sonataflow_image_amd64="${SONATAFLOW_OPERATOR_IMAGE_AMD64:-}"
-sonataflow_image_arm64="${SONATAFLOW_OPERATOR_IMAGE_ARM64:-quay.io/jrao/sonataflow-operator@sha256:297050432f231e9a4d0e77f094f9c2f5ea84ad7e763bef0454a3b7c71d43cc37}"
+sonataflow_image_arm64="${SONATAFLOW_OPERATOR_IMAGE_ARM64:-quay.io/carewright/sonataflow-operator@sha256:297050432f231e9a4d0e77f094f9c2f5ea84ad7e763bef0454a3b7c71d43cc37}"
 sonataflow_proxy_image="${SONATAFLOW_RBAC_PROXY_IMAGE:-}"
 sonataflow_selected_image=""
 sonataflow_prepared_manifest=""
@@ -84,7 +84,7 @@ Common settings (environment variables):
   LLM_API_KEY_FILE           File containing the LLM key. Alternatively, an
                              existing llm-api-key Secret with OPENAI_API_KEY
                              or LLM_API_KEY is reused.
-  ARTIFACT_STORE_BACKEND    auto (default): MinIO on Kubernetes, ODF on OpenShift.
+  ARTIFACT_STORE_BACKEND    auto (default): MinIO on both Kubernetes and OpenShift.
                              Override with minio or odf (ODF requires OpenShift).
   ODF_NAMESPACE             Existing ODF/NooBaa namespace (default: openshift-storage)
   ODF_ACCOUNT_NAME          Dedicated NooBaaAccount (default: target namespace)
@@ -114,7 +114,7 @@ Common settings (environment variables):
   SONATAFLOW_NODE_ARCH       Optional amd64/arm64 node target (required for a
                              manifest install on a mixed-architecture cluster)
   SONATAFLOW_OPERATOR_IMAGE_AMD64  Reviewed amd64 controller image (no default)
-  SONATAFLOW_OPERATOR_IMAGE_ARM64  ARM64 controller (default: pinned jrao rebuild)
+  SONATAFLOW_OPERATOR_IMAGE_ARM64  ARM64 controller (default: pinned Carewright mirror)
   SONATAFLOW_RBAC_PROXY_IMAGE Reviewed multiarch or target-arch proxy image;
                              required for a fresh manifest install
   SONATAFLOW_PACKAGE/CHANNEL/SOURCE  Override OpenShift OLM package discovery
@@ -593,7 +593,7 @@ EOF
 
 configure_artifact_store() {
   if [[ "$artifact_backend" == auto ]]; then
-    if [[ "$platform" == openshift ]]; then artifact_backend=odf; else artifact_backend=minio; fi
+    artifact_backend=minio
   fi
   if [[ "$artifact_backend" == odf ]]; then
     [[ "$platform" == openshift ]] || die 'ODF backend requires OpenShift with ODF already installed'

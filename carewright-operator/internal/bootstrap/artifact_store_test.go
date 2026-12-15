@@ -35,18 +35,20 @@ func TestBootstrapArtifactBackend(t *testing.T) {
 		contains, excludes   []string
 	}{
 		{name: "local defaults to MinIO", setup: `platform=kubernetes`, contains: []string{"minio http://minio.carewright.svc.cluster.local:9000 carewright-minio carewright-artifact-credentials minio.carewright.svc.cluster.local 9000"}},
-		{name: "OpenShift defaults to ODF", setup: `platform=openshift`, contains: []string{"odf http://s3.openshift-storage.svc.cluster.local:80 carewright-odf carewright-odf-credentials s3.openshift-storage.svc.cluster.local 80"}},
-		{name: "OpenShift legacy MinIO opt in", setup: `platform=openshift; artifact_backend=minio`, contains: []string{"minio http://minio."}, excludes: []string{"carewright-odf"}},
+		{name: "OpenShift defaults to MinIO without ODF", setup: `platform=openshift`, contains: []string{"minio http://minio.carewright.svc.cluster.local:9000 carewright-minio carewright-artifact-credentials minio.carewright.svc.cluster.local 9000"}, excludes: []string{"carewright-odf"}},
+		{name: "OpenShift explicit ODF opt in", setup: `platform=openshift; artifact_backend=odf`, contains: []string{"odf http://s3.openshift-storage.svc.cluster.local:80 carewright-odf carewright-odf-credentials s3.openshift-storage.svc.cluster.local 80"}},
+		{name: "OpenShift explicit MinIO", setup: `platform=openshift; artifact_backend=minio`, contains: []string{"minio http://minio."}, excludes: []string{"carewright-odf"}},
 		{name: "ODF is not silently emulated on Kind", setup: `platform=kubernetes; artifact_backend=odf`, failure: "ODF backend requires OpenShift"},
-		{name: "HTTPS default port", setup: `platform=openshift; odf_endpoint=https://s3.example.test`, contains: []string{"s3.example.test 443"}},
-		{name: "HTTPS explicit port", setup: `platform=openshift; odf_endpoint=https://s3.example.test:09443/`, contains: []string{"s3.example.test 9443"}},
-		{name: "custom ODF namespace", setup: `platform=openshift; odf_namespace=odf-test`, contains: []string{"http://s3.odf-test.svc.cluster.local:80"}},
-		{name: "endpoint credentials prohibited", setup: `platform=openshift; odf_endpoint=https://key:password@s3.example.test`, failure: "URL origin without a path or credentials"},
-		{name: "endpoint path prohibited", setup: `platform=openshift; odf_endpoint=https://s3.example.test/bucket`, failure: "URL origin without a path or credentials"},
-		{name: "invalid port prohibited", setup: `platform=openshift; odf_endpoint=https://s3.example.test:65536`, failure: "invalid port"},
-		{name: "zero port prohibited", setup: `platform=openshift; odf_endpoint=https://s3.example.test:0`, failure: "invalid port"},
-		{name: "ODF console flag rejected", setup: `platform=openshift; expose_minio_console=1`, failure: "EXPOSE_MINIO_CONSOLE requires"},
+		{name: "HTTPS default port", setup: `platform=openshift; artifact_backend=odf; odf_endpoint=https://s3.example.test`, contains: []string{"s3.example.test 443"}},
+		{name: "HTTPS explicit port", setup: `platform=openshift; artifact_backend=odf; odf_endpoint=https://s3.example.test:09443/`, contains: []string{"s3.example.test 9443"}},
+		{name: "custom ODF namespace", setup: `platform=openshift; artifact_backend=odf; odf_namespace=odf-test`, contains: []string{"http://s3.odf-test.svc.cluster.local:80"}},
+		{name: "endpoint credentials prohibited", setup: `platform=openshift; artifact_backend=odf; odf_endpoint=https://key:password@s3.example.test`, failure: "URL origin without a path or credentials"},
+		{name: "endpoint path prohibited", setup: `platform=openshift; artifact_backend=odf; odf_endpoint=https://s3.example.test/bucket`, failure: "URL origin without a path or credentials"},
+		{name: "invalid port prohibited", setup: `platform=openshift; artifact_backend=odf; odf_endpoint=https://s3.example.test:65536`, failure: "invalid port"},
+		{name: "zero port prohibited", setup: `platform=openshift; artifact_backend=odf; odf_endpoint=https://s3.example.test:0`, failure: "invalid port"},
+		{name: "ODF console flag rejected", setup: `platform=openshift; artifact_backend=odf; expose_minio_console=1`, failure: "EXPOSE_MINIO_CONSOLE requires"},
 		{name: "ODF endpoint ignored would be unsafe", setup: `platform=kubernetes; odf_endpoint=http://s3.example.test`, failure: "ODF_S3_ENDPOINT requires"},
+		{name: "ODF endpoint alone does not opt OpenShift into ODF", setup: `platform=openshift; odf_endpoint=http://s3.example.test`, failure: "ODF_S3_ENDPOINT requires"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output, err := bootstrapRun(t, tc.setup, `configure_artifact_store; printf '%s %s %s %s %s %s\n' "$artifact_backend" "$artifact_endpoint" "$artifact_profile" "$artifact_secret_name" "$artifact_host" "$artifact_port"`)
@@ -56,7 +58,7 @@ func TestBootstrapArtifactBackend(t *testing.T) {
 }
 
 const odfMocks = `
-platform=openshift; temporary_dir="$HOME"
+platform=openshift; artifact_backend=odf; temporary_dir="$HOME"
 configure_artifact_store
 kube() {
   printf 'kube %s\n' "$*" >&2
@@ -224,14 +226,15 @@ func TestBootstrapS3ProfileRendering(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		platform, profile, host string
-		port                    int
+		platform, backend, profile, host string
+		port                             int
 	}{
-		{"kubernetes", "carewright-minio", "minio.carewright.svc.cluster.local", 9000},
-		{"openshift", "carewright-odf", "s3.openshift-storage.svc.cluster.local", 80},
+		{"kubernetes", "auto", "carewright-minio", "minio.carewright.svc.cluster.local", 9000},
+		{"openshift", "auto", "carewright-minio", "minio.carewright.svc.cluster.local", 9000},
+		{"openshift", "odf", "carewright-odf", "s3.openshift-storage.svc.cluster.local", 80},
 	} {
-		t.Run(tc.platform, func(t *testing.T) {
-			output, err := bootstrapRun(t, `platform=`+tc.platform+`; repo_dir="$TEST_REPO"; temporary_dir="$HOME"`, `
+		t.Run(tc.platform+"/"+tc.backend, func(t *testing.T) {
+			output, err := bootstrapRun(t, `platform=`+tc.platform+`; artifact_backend=`+tc.backend+`; repo_dir="$TEST_REPO"; temporary_dir="$HOME"`, `
 configure_artifact_store >/dev/null
 render_s3_profile
 cat "$temporary_dir/$artifact_profile.yaml"
@@ -276,8 +279,8 @@ func TestBootstrapMinIOArchitectureImages(t *testing.T) {
 		name, architectures, failure, wantImage, wantArch string
 		env                                               []string
 	}{
-		{name: "amd64 retains existing default", architectures: "amd64", wantArch: "amd64", wantImage: "quay.io/jrao/minio@sha256:9c25bac3d44ef57943e1ed9ca808a6c6c04d128a5e38937db6818a16a4aa5473"},
-		{name: "arm64 selects published native image", architectures: "arm64", wantArch: "arm64", wantImage: "quay.io/jrao/minio@sha256:2f38488b47178bdf5f553fe46e0c85ee54bb61217263c8f0e4f1e2aa8e3eb4f0"},
+		{name: "amd64 selects Carewright mirror", architectures: "amd64", wantArch: "amd64", wantImage: "quay.io/carewright/minio@sha256:9c25bac3d44ef57943e1ed9ca808a6c6c04d128a5e38937db6818a16a4aa5473"},
+		{name: "arm64 selects native Carewright mirror", architectures: "arm64", wantArch: "arm64", wantImage: "quay.io/carewright/minio@sha256:2f38488b47178bdf5f553fe46e0c85ee54bb61217263c8f0e4f1e2aa8e3eb4f0"},
 		{name: "reviewed ARM64 mirror override", architectures: "arm64", wantArch: "arm64", wantImage: "quay.io/carewright/minio:reviewed-arm64", env: []string{"MINIO_IMAGE_ARM64=quay.io/carewright/minio:reviewed-arm64"}},
 		{name: "explicit image wins on ARM64", architectures: "arm64", wantImage: "quay.io/carewright/minio:reviewed", env: []string{"MINIO_IMAGE=quay.io/carewright/minio:reviewed"}},
 		{name: "mixed nodes require reviewed multiarch image", architectures: "amd64 arm64", failure: "require an explicit MINIO_IMAGE"},

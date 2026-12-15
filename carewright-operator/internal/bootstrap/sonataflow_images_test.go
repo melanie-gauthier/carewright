@@ -174,7 +174,7 @@ kube() { [[ "$1" == kustomize ]] || { echo 'unexpected cluster call' >&2; exit 9
 			if arch == "arm64" {
 				managerImage = tc.armImage
 				if managerImage == "" {
-					managerImage = "quay.io/jrao/sonataflow-operator@sha256:297050432f231e9a4d0e77f094f9c2f5ea84ad7e763bef0454a3b7c71d43cc37"
+					managerImage = "quay.io/carewright/sonataflow-operator@sha256:297050432f231e9a4d0e77f094f9c2f5ea84ad7e763bef0454a3b7c71d43cc37"
 				}
 			}
 			bootstrapCheckSonataFlowRendered(t, rendered, arch, managerImage, tc.proxy)

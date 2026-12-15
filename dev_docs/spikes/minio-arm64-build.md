@@ -3,16 +3,25 @@
 **Date:** December 11, 2026. **Scope:** the prerequisites bootstrap's MinIO
 server and bundled S3 client, not the application operator or ODF deployment.
 
+> **Registry follow-up — December 15, 2026:** the image was copied from the
+> original personal registry to the public `quay.io/carewright` mirror without
+> changing its digest or layers. Image references below now use that mirror;
+> the December 11 build/runtime validation describes the original publication
+> of the identical content, not a new cluster run against the mirror.
+> On December 15 the mirror also passed a complete anonymous pull with
+> `skopeo copy --src-no-creds --all --preserve-digests`; its downloaded manifest
+> hash and Linux/ARM64 config matched the pinned artifact.
+
 ## Published image
 
 ```text
-quay.io/jrao/minio:RELEASE.2025-10-15T17-29-55Z-arm64-9e49d5e7a648-20261211
+quay.io/carewright/minio:RELEASE.2025-10-15T17-29-55Z-arm64-9e49d5e7a648-20261211
 ```
 
 Immutable reference:
 
 ```text
-quay.io/jrao/minio@sha256:2f38488b47178bdf5f553fe46e0c85ee54bb61217263c8f0e4f1e2aa8e3eb4f0
+quay.io/carewright/minio@sha256:2f38488b47178bdf5f553fe46e0c85ee54bb61217263c8f0e4f1e2aa8e3eb4f0
 ```
 
 An authenticated push succeeded. Pulling the immutable digest with an explicitly
@@ -34,7 +43,7 @@ over all automatic selection. Mixed clusters require an explicitly supplied
 multiarch image supporting all eligible Linux nodes. To pin the image explicitly:
 
 ```sh
-export MINIO_IMAGE='quay.io/jrao/minio@sha256:2f38488b47178bdf5f553fe46e0c85ee54bb61217263c8f0e4f1e2aa8e3eb4f0'
+export MINIO_IMAGE='quay.io/carewright/minio@sha256:2f38488b47178bdf5f553fe46e0c85ee54bb61217263c8f0e4f1e2aa8e3eb4f0'
 # Run scripts/bootstrap-prerequisites.sh with the normal explicit context,
 # namespace, synthetic/dev credentials and network-policy acknowledgement.
 ```

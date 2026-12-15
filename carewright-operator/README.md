@@ -17,12 +17,13 @@ LLM_API_KEY_FILE=/absolute/path/to/enmaas-api-key \
 carewright-operator/scripts/bootstrap-prerequisites.sh --namespace jrao-carewright
 ```
 
-The explicit `ARTIFACT_STORE_BACKEND=minio` above matches the existing overlay.
-Without that override, bootstrap now defaults to **ODF/NooBaa on OpenShift** and
-**MinIO on Kubernetes**. The ODF path requires an existing healthy ODF/MCG
-installation, creates a dedicated account for both buckets, and prints different
-S3 URL/profile/Secret inputs. Update both pipeline CRs to those inputs before
-applying them; no data migration or manifest rewrite is automatic. See
+The explicit `ARTIFACT_STORE_BACKEND=minio` above matches the existing overlay
+and is also the default on both Kubernetes and OpenShift. ODF/NooBaa is opt-in
+with `ARTIFACT_STORE_BACKEND=odf`; it requires an existing healthy ODF/MCG
+installation and has not yet been live-validated on OpenShift. It creates a
+dedicated account for both buckets and prints different S3 URL/profile/Secret
+inputs. Update both pipeline CRs before applying them; no data migration or
+manifest rewrite is automatic. See
 [storage backend selection](docs/bootstrap-prerequisites.md#storage-backend-selection).
 
 With the MinIO override, the script creates or reuses the namespace, Agent Sandbox and SonataFlow operators, SonataFlowPlatform, MinIO and its `cpg-artifacts` and `cpg-phi` buckets, the OpenShell gateway and service proxy, credential Secrets, and the OpenShell provider profiles. It waits for the prerequisites and prints their URLs and Secret names. It does **not** install the CareWright operator or create pipeline CRs. See the [bootstrap reference](docs/bootstrap-prerequisites.md) for overrides and rerun behavior.

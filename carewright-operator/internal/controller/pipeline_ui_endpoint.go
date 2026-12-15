@@ -18,8 +18,10 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 
 	appsv1alpha1 "carewright.io/carewright-operator/api/v1alpha1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -37,6 +39,8 @@ const (
 	exposureAuto    = "auto"
 	exposureRoute   = "route"
 	exposureIngress = "ingress"
+
+	uiAnnotationKeysAnnotation = "apps.carewright.io/exposure-annotation-keys"
 )
 
 // hasRouteAPI treats only a missing API as absence. Discovery/authentication
@@ -82,6 +86,9 @@ func resolveUIExposure(owner client.Object, spec *appsv1alpha1.UIExposureSpec, r
 	default:
 		return resolved, fmt.Errorf("spec.exposure.mode must be auto, route, or ingress")
 	}
+	if _, reserved := resolved.Annotations[uiAnnotationKeysAnnotation]; reserved {
+		return resolved, fmt.Errorf("spec.exposure.annotations key %q is reserved for the operator", uiAnnotationKeysAnnotation)
+	}
 	if resolved.Host != "" && !validUIHostname(resolved.Host) {
 		return resolved, fmt.Errorf("spec.exposure.host must be a concrete DNS hostname without a scheme, port or path")
 	}
@@ -99,7 +106,9 @@ func reconcileUIEndpoint(ctx context.Context, c client.Client, scheme *runtime.S
 			return fmt.Errorf("ingress %s/%s already exists and is not managed by CareWright", ingress.Namespace, ingress.Name)
 		}
 		setPipelineResourceLabels(ingress, owner, "ui")
-		ingress.Annotations = maps.Clone(exposure.Annotations)
+		if err := reconcileUIEndpointAnnotations(ingress, exposure.Annotations); err != nil {
+			return err
+		}
 		ingress.Spec = networkingv1.IngressSpec{
 			TLS: []networkingv1.IngressTLS{{Hosts: []string{exposure.Host}, SecretName: exposure.TLSSecretName}},
 			Rules: []networkingv1.IngressRule{{Host: exposure.Host, IngressRuleValue: networkingv1.IngressRuleValue{
@@ -140,7 +149,9 @@ func reconcileUIRoute(ctx context.Context, c client.Client, scheme *runtime.Sche
 			return fmt.Errorf("route %s/%s already exists and is not managed by CareWright", route.GetNamespace(), route.GetName())
 		}
 		setPipelineResourceLabels(route, owner, "ui")
-		route.SetAnnotations(maps.Clone(exposure.Annotations))
+		if err := reconcileUIEndpointAnnotations(route, exposure.Annotations); err != nil {
+			return err
+		}
 		host := exposure.Host
 		if host == "" {
 			// OpenShift may populate spec.host on admission. Preserve that
@@ -166,6 +177,49 @@ func reconcileUIRoute(ctx context.Context, c client.Client, scheme *runtime.Sche
 		return "", err
 	}
 	return routeURL(route), nil
+}
+
+// reconcileUIEndpointAnnotations owns only the keys supplied through exposure.
+// Track names (never values) so removed spec keys can be pruned without erasing
+// router/controller annotations. Untracked keys on older endpoints are preserved.
+func reconcileUIEndpointAnnotations(endpoint client.Object, desired map[string]string) error {
+	if _, reserved := desired[uiAnnotationKeysAnnotation]; reserved {
+		return fmt.Errorf("spec.exposure.annotations key %q is reserved for the operator", uiAnnotationKeysAnnotation)
+	}
+	existing := endpoint.GetAnnotations()
+	var previous []string
+	if raw, tracked := existing[uiAnnotationKeysAnnotation]; tracked {
+		if err := json.Unmarshal([]byte(raw), &previous); err != nil || previous == nil {
+			return fmt.Errorf("UI endpoint annotation %q must contain a JSON array of managed keys; repair it before retrying", uiAnnotationKeysAnnotation)
+		}
+	}
+	annotations := maps.Clone(existing)
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
+	for _, key := range previous {
+		delete(annotations, key)
+	}
+	keys := make([]string, 0, len(desired))
+	for key, value := range desired {
+		annotations[key] = value
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		delete(annotations, uiAnnotationKeysAnnotation)
+	} else {
+		slices.Sort(keys)
+		encoded, err := json.Marshal(keys)
+		if err != nil {
+			return fmt.Errorf("encode managed UI annotation keys: %w", err)
+		}
+		annotations[uiAnnotationKeysAnnotation] = string(encoded)
+	}
+	if len(annotations) == 0 {
+		annotations = nil
+	}
+	endpoint.SetAnnotations(annotations)
+	return nil
 }
 
 func deleteObsoleteUIEndpoint(ctx context.Context, c client.Client, owner client.Object, endpoint client.Object) error {

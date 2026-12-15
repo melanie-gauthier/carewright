@@ -66,3 +66,32 @@ func TestManagerRoleAllowsPortableUIExposure(t *testing.T) {
 		}
 	}
 }
+
+func TestManagerRoleAllowsCustomRouteHosts(t *testing.T) {
+	manifest, err := os.ReadFile(filepath.Join("..", "..", "config", "rbac", "role.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var role rbacv1.ClusterRole
+	if err := yaml.UnmarshalStrict(manifest, &role); err != nil {
+		t.Fatal(err)
+	}
+	verbs := map[string]bool{}
+	for _, rule := range role.Rules {
+		if slices.Contains(rule.APIGroups, "route.openshift.io") && slices.Contains(rule.Resources, "routes/custom-host") {
+			for _, verb := range rule.Verbs {
+				verbs[verb] = true
+			}
+		}
+	}
+	for _, verb := range []string{"create", "update"} {
+		if !verbs[verb] {
+			t.Errorf("manager role is missing routes/custom-host %q permission", verb)
+		}
+	}
+	for _, verb := range []string{"*", "get", "list", "watch", "patch", "delete"} {
+		if verbs[verb] {
+			t.Errorf("custom Route host authorization must not require %q permission", verb)
+		}
+	}
+}

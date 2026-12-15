@@ -31,6 +31,49 @@ router-managed TLS. Existing router-assigned `spec.host` values are preserved.
 are rejected if `auto` selects Route; explicitly choose `ingress` to use them on
 OpenShift.
 
+## Trust boundary: who may edit pipeline exposure
+
+**Pipeline CR editors must be trusted namespace administrators.** Anyone allowed
+to create, patch or update a `CPGIngester` or `CarePlanWriter` can ask the
+operator, using its own service account, to create their Route/Ingress and
+request a Certificate. This is delegated infrastructure authority, not a
+restricted self-service API for less-trusted tenants.
+
+In particular, `spec.exposure` currently has **no annotation denylist, hostname
+or base-domain allowlist, IngressClass allowlist, or issuer allowlist**:
+
+- `annotations` is passed through to the selected endpoint controller. On
+  ingress-nginx, enabled `configuration-snippet`/`server-snippet` annotations can
+  inject NGINX configuration. Other controller-specific keys can also carry
+  security-sensitive settings. Preserving controller-added annotations does
+  not validate or sanitize annotation values.
+- `host`/`baseDomain` can request any syntactically valid hostname. DNS ownership,
+  routing policy and domain authorization are administrator responsibilities;
+  generated names are not a tenant-isolation control.
+- `certificate.issuerRef` can select any namespace-local Issuer or ClusterIssuer
+  accepted by cert-manager and its installed approval/issuer policy. The
+  operator does not restrict which ClusterIssuers a pipeline editor may request.
+
+Do **not** delegate pipeline editing to less-trusted users without additional
+admission/authorization policy restricting annotation keys and values, allowed
+hostnames/domains and IngressClasses, and permitted issuer references. Disabling
+snippet annotations in the ingress controller is useful defense in depth, not a
+replacement for that policy. Limit pipeline-CR write access with RBAC and review
+issuer/ingress-controller policy before multi-tenant use. `WATCH_NAMESPACE`
+limits the watch scope; it does not narrow the installed ClusterRole or turn this
+API into a tenant security boundary. Namespace-scoped operator RBAC remains a
+separate design change.
+
+### Explicit Route host authorization
+
+The generated manager role grants `create` and `update` on
+`route.openshift.io`'s **`routes/custom-host` authorization subresource**, in
+addition to ordinary Route CRUD. OpenShift checks `create` when a Route supplies
+an explicit `spec.host`, and `update` when an existing hostname changes (see
+[the upstream host-assignment authorization code](https://github.com/openshift/library-go/blob/f0d3d4bb04b027d6bfdaa0742d6b0b0af474e4f9/pkg/route/hostassignment/assignment.go)).
+Do not remove that rule from a custom installation role if pipelines may set or
+change `spec.exposure.host`. These permissions are not a DNS/domain allowlist.
+
 ## Kubernetes Ingress prerequisites
 
 Install/configure an Ingress controller and, optionally, an IngressClass. Configure
@@ -131,6 +174,23 @@ choose explicit `ingress` to select Ingress on either platform.
   Do not add ingress-shim certificate annotations alongside `certificate`; use
   one certificate-management mechanism per endpoint.
 
+### Annotation ownership
+
+The operator merges `spec.exposure.annotations` over the current endpoint
+annotations. User-supplied keys take precedence; keys added by the router or
+other tooling (such as `openshift.io/host.generated`) are preserved unless the
+spec explicitly manages the same key. Removing a previously managed key from
+the spec removes only that key from the Route/Ingress.
+
+The endpoint's reserved `apps.carewright.io/exposure-annotation-keys` annotation
+stores a stable JSON list of the spec-managed key **names**, not their values.
+Do not set that key in `spec.exposure.annotations` or edit it on generated
+endpoints. A malformed tracking value fails reconciliation rather than guessing
+which annotations are safe to delete; an administrator must review and repair
+it. On upgrade, older endpoints without tracking retain unknown annotations:
+only keys supplied during subsequent reconciliations can be identified and
+pruned automatically. Review any already-removed legacy spec keys separately.
+
 Ingress requires one of `host`/`baseDomain` and one of
 `tlsSecretName`/`certificate`. Route mode rejects `baseDomain`, `ingressClassName`,
 `tlsSecretName` and `certificate` rather than silently ignoring them. This API
@@ -208,7 +268,10 @@ Controller tests cover both exposure modes, generated hostname stability/limits,
 issuer configuration, optional APIs, Certificate spec/default preservation,
 ownership and Secret collision guards, TLS validity/readiness, endpoint updates,
 BFF origins, allocated/stale Route hosts, and unavailable/malformed configuration.
-Generated RBAC includes Route, Ingress and Certificate permissions.
+Generated RBAC includes Route, Ingress and Certificate permissions, plus only
+`create`/`update` on `routes/custom-host`. Annotation tests cover external-key
+preservation, managed-key updates/removal, deterministic tracking, unchanged
+reconciliation, upgrade behavior, and reserved/malformed tracking rejection.
 
 The default envtest suite intentionally installs neither Route nor Certificate
 CRDs. It starts all three controllers, reconciles both pipelines using existing

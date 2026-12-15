@@ -17,7 +17,10 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -48,6 +51,8 @@ func TestResolveUIExposure(t *testing.T) {
 		{name: "omitted on Kubernetes requires configuration", failure: "requires spec.exposure.host"},
 		{name: "auto chooses Ingress", mode: exposureIngress, spec: &appsv1alpha1.UIExposureSpec{Host: "ui.example.test", TLSSecretName: "ui-tls"}},
 		{name: "explicit Ingress on OpenShift", routes: true, mode: exposureIngress, spec: ingressExposure()},
+		{name: "reserved Route annotation rejected", routes: true, spec: &appsv1alpha1.UIExposureSpec{Mode: exposureRoute, Annotations: map[string]string{uiAnnotationKeysAnnotation: "[]"}}, failure: "reserved for the operator"},
+		{name: "reserved Ingress annotation rejected", spec: &appsv1alpha1.UIExposureSpec{Mode: exposureIngress, Host: "ui.example.test", TLSSecretName: "ui-tls", Annotations: map[string]string{uiAnnotationKeysAnnotation: "[]"}}, failure: "reserved for the operator"},
 		{name: "Route without its API fails", spec: &appsv1alpha1.UIExposureSpec{Mode: exposureRoute}, failure: "requires the Route API"},
 		{name: "unknown mode fails", spec: &appsv1alpha1.UIExposureSpec{Mode: "nodeport"}, failure: "must be auto, route, or ingress"},
 		{name: "Ingress without TLS fails", spec: &appsv1alpha1.UIExposureSpec{Mode: exposureIngress, Host: "ui.example.test"}, failure: "requires spec.exposure.host"},
@@ -276,5 +281,123 @@ func TestRouteHostUpdatesDoNotPublishStaleOrigin(t *testing.T) {
 	url, err = reconcileUIEndpoint(ctx, c, scheme, owner, appsv1alpha1.UIExposureSpec{Mode: exposureRoute, Host: "updated.example.test"}, true)
 	if err != nil || url != "" {
 		t.Fatalf("published stale Route status for changed host: %s %v", url, err)
+	}
+}
+
+func TestEndpointAnnotationOwnership(t *testing.T) {
+	ctx := context.Background()
+	scheme := securityTestScheme(t)
+	for _, routeMode := range []bool{false, true} {
+		t.Run(fmt.Sprintf("route=%t", routeMode), func(t *testing.T) {
+			owner := &appsv1alpha1.CPGIngester{ObjectMeta: metav1.ObjectMeta{Name: "ingester", Namespace: "test", UID: "owner"}}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(owner).Build()
+			spec := *ingressExposure()
+			var endpoint client.Object = &networkingv1.Ingress{}
+			if routeMode {
+				spec = appsv1alpha1.UIExposureSpec{Mode: exposureRoute}
+				endpoint = routeObject()
+			}
+			spec.Annotations = map[string]string{"example.test/z-last": "old", "example.test/a-first": "remove"}
+			key := client.ObjectKey{Name: "ingester-ui", Namespace: "test"}
+			if _, err := reconcileUIEndpoint(ctx, c, scheme, owner, spec, routeMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(ctx, key, endpoint); err != nil {
+				t.Fatal(err)
+			}
+			var managed []string
+			if err := json.Unmarshal([]byte(endpoint.GetAnnotations()[uiAnnotationKeysAnnotation]), &managed); err != nil ||
+				!slices.Equal(managed, []string{"example.test/a-first", "example.test/z-last"}) {
+				t.Fatalf("managed annotation keys must be stable and sorted: %v %v", managed, err)
+			}
+
+			// Simulate independent metadata written by admission/router/tooling.
+			external := map[string]string{"openshift.io/host.generated": "true", "example.test/tooling": "keep"}
+			annotations := endpoint.GetAnnotations()
+			maps.Copy(annotations, external)
+			endpoint.SetAnnotations(annotations)
+			if err := c.Update(ctx, endpoint); err != nil {
+				t.Fatal(err)
+			}
+			version := endpoint.GetResourceVersion()
+			if _, err := reconcileUIEndpoint(ctx, c, scheme, owner, spec, routeMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(ctx, key, endpoint); err != nil {
+				t.Fatal(err)
+			}
+			if endpoint.GetResourceVersion() != version {
+				t.Fatal("unchanged reconciliation rewrote external annotations")
+			}
+
+			spec.Annotations = map[string]string{"example.test/z-last": "changed", "example.test/new": "added"}
+			if _, err := reconcileUIEndpoint(ctx, c, scheme, owner, spec, routeMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(ctx, key, endpoint); err != nil {
+				t.Fatal(err)
+			}
+			annotations = endpoint.GetAnnotations()
+			if _, removed := annotations["example.test/a-first"]; removed || annotations["example.test/z-last"] != "changed" || annotations["example.test/new"] != "added" {
+				t.Fatalf("spec-managed annotations did not track updates: %v", annotations)
+			}
+			for key, value := range external {
+				if annotations[key] != value {
+					t.Fatalf("lost external annotation %s", key)
+				}
+			}
+
+			spec.Annotations = nil
+			if _, err := reconcileUIEndpoint(ctx, c, scheme, owner, spec, routeMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(ctx, key, endpoint); err != nil {
+				t.Fatal(err)
+			}
+			if !maps.Equal(endpoint.GetAnnotations(), external) {
+				t.Fatalf("removing spec annotations must preserve only external keys: %v", endpoint.GetAnnotations())
+			}
+		})
+	}
+}
+
+func TestEndpointAnnotationTrackingUpgrade(t *testing.T) {
+	endpoint := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+		"example.test/legacy-untracked": "keep", "example.test/current": "old",
+	}}}
+	desired := map[string]string{"example.test/current": "new"}
+	if err := reconcileUIEndpointAnnotations(endpoint, desired); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(desired, map[string]string{"example.test/current": "new"}) {
+		t.Fatal("mutated exposure annotations")
+	}
+	if err := reconcileUIEndpointAnnotations(endpoint, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !maps.Equal(endpoint.Annotations, map[string]string{"example.test/legacy-untracked": "keep"}) {
+		t.Fatalf("upgrade must preserve unknown keys and remove only tracked keys: %v", endpoint.Annotations)
+	}
+}
+
+func TestEndpointAnnotationTrackingRejectsInvalidState(t *testing.T) {
+	for _, raw := range []string{"not-json", "null", `{"not":"a-list"}`, `[7]`} {
+		t.Run(raw, func(t *testing.T) {
+			endpoint := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{
+				uiAnnotationKeysAnnotation: raw, "example.test/tooling": "keep",
+			}}}
+			before := maps.Clone(endpoint.Annotations)
+			if err := reconcileUIEndpointAnnotations(endpoint, map[string]string{"example.test/user": "new"}); err == nil {
+				t.Fatal("accepted invalid tracking metadata")
+			}
+			if !maps.Equal(endpoint.Annotations, before) {
+				t.Fatal("invalid tracking metadata changed endpoint annotations")
+			}
+		})
+	}
+	endpoint := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"example.test/tooling": "keep"}}}
+	before := maps.Clone(endpoint.Annotations)
+	if err := reconcileUIEndpointAnnotations(endpoint, map[string]string{uiAnnotationKeysAnnotation: "[]"}); err == nil || !maps.Equal(endpoint.Annotations, before) {
+		t.Fatal("reserved tracking annotation must be rejected without changing endpoint metadata")
 	}
 }

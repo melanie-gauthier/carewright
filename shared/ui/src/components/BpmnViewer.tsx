@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Alert, Button, Spinner } from "@patternfly/react-core";
+import { useEffect, useRef, useState } from "react";
+import { Alert } from "@patternfly/react-core";
 import NavigatedViewer from "bpmn-js/lib/NavigatedViewer";
 import { layoutProcess } from "bpmn-auto-layout";
 import { mergeExpandedSubprocess } from "../utils/mergeExpandedSubprocess.js";
 import { getViewerConfig } from "../viewerConfig";
-import { retryDesSession, useDesSession } from "../desSession";
+import { waitForVisibleContainer } from "../utils/visibility";
+import { TrisotechViewer } from "./TrisotechViewer";
 
 import "bpmn-js/dist/assets/diagram-js.css";
 import "bpmn-js/dist/assets/bpmn-js.css";
@@ -34,10 +35,6 @@ function parseXml(xml: string): Document {
     throw new Error(parserError.textContent || "BPMN XML is malformed");
   }
   return document;
-}
-
-function assertWellFormed(xml: string): void {
-  parseXml(xml);
 }
 
 function hasDiagramInterchange(xml: string): boolean {
@@ -121,54 +118,6 @@ function viewboxForDiagram(xml: string, viewportWidth: number, viewportHeight: n
   };
 }
 
-// PatternFly 6 collapses sections with `visibility: hidden` and `max-height: 0`
-// rather than `display: none`, so a collapsed frame keeps its size.
-function isRendered(element: HTMLElement): boolean {
-  const check = (element as HTMLElement & {
-    checkVisibility?: (options?: { visibilityProperty?: boolean }) => boolean;
-  }).checkVisibility;
-  if (typeof check === "function" && !check.call(element, { visibilityProperty: true })) {
-    return false;
-  }
-  for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-    const style = window.getComputedStyle(parent);
-    if (style.overflow !== "visible" && parent.getBoundingClientRect().height === 0) return false;
-  }
-  return true;
-}
-
-function waitForVisibleContainer(container: HTMLElement): {
-  promise: Promise<boolean>;
-  cancel: () => void;
-} {
-  if (typeof ResizeObserver === "undefined") {
-    return { promise: Promise.resolve(true), cancel: () => undefined };
-  }
-
-  let observer: ResizeObserver | undefined;
-  let interval: number | undefined;
-  let finish: ((visible: boolean) => void) | undefined;
-  const promise = new Promise<boolean>((resolve) => {
-    finish = (visible) => {
-      observer?.disconnect();
-      if (interval !== undefined) window.clearInterval(interval);
-      resolve(visible);
-    };
-
-    const check = () => {
-      const { width, height } = container.getBoundingClientRect();
-      if (width > 0 && height > 0 && isRendered(container)) finish?.(true);
-    };
-
-    observer = new ResizeObserver(check);
-    observer.observe(container);
-    interval = window.setInterval(check, 100);
-    check();
-  });
-
-  return { promise, cancel: () => finish?.(false) };
-}
-
 function RenderErrorAlert({ message }: { message: string | null }) {
   if (!message) return null;
   return (
@@ -190,138 +139,17 @@ export function BpmnViewer({
 }: BpmnViewerProps) {
   const { trisotechUrl } = getViewerConfig();
   if (trisotechUrl) {
-    // Taller default: DES's own toolbar, tabs and scrollbars take ~80px.
-    return <TrisotechBpmnViewer xml={xml} height={height ?? 560} title={title} baseUrl={trisotechUrl} />;
+    return (
+      <TrisotechViewer
+        notation="bpmn"
+        xml={xml}
+        height={height}
+        title={title}
+        baseUrl={trisotechUrl}
+      />
+    );
   }
   return <BpmnJsViewer xml={xml} height={height ?? 320} title={title} />;
-}
-
-const frameBorderStyle = {
-  border: "1px solid var(--pf-t--global--border--color--default, #c7c7c7)",
-  borderRadius: "var(--pf-t--global--border--radius--small, 6px)",
-} as const;
-
-// Sign-in / waiting placeholder: a compact bordered box where the frame goes.
-const placeholderStyle = {
-  ...frameBorderStyle,
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  flexWrap: "wrap",
-  gap: 12,
-  minHeight: 96,
-  padding: 16,
-  color: "var(--pf-t--global--text--color--subtle, #4d4d4d)",
-} as const;
-
-/**
- * Trisotech DES viewer: POSTs the XML unchanged (`model` field) into an
- * embedded frame; DES lays out models without BPMN-DI on import. The user's DES
- * session cookie authenticates the request, so DES must allow framing by this
- * origin and issue its session cookie with SameSite=None.
- */
-function TrisotechBpmnViewer({
-  xml,
-  height,
-  title,
-  baseUrl,
-}: Required<BpmnViewerProps> & { baseUrl: string }) {
-  const formRef = useRef<HTMLFormElement>(null);
-  const modelRef = useRef<HTMLInputElement>(null);
-  const frameRef = useRef<HTMLIFrameElement>(null);
-  const frameName = `trisotech-bpmn-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const [renderError, setRenderError] = useState<string | null>(null);
-  const session = useDesSession(baseUrl);
-  // DES's sign-in redirect drops a POSTed model, so post only with a session.
-  // If DES answers unexpectedly, post anyway.
-  const canPost = session === "signed-in" || session === "unknown";
-
-  useEffect(() => {
-    const form = formRef.current;
-    const model = modelRef.current;
-    const frame = frameRef.current;
-    if (!xml || !form || !model || !frame) return;
-    try {
-      assertWellFormed(xml);
-    } catch (error) {
-      setRenderError(errorMessage(error));
-      return;
-    }
-    setRenderError(null);
-    if (!canPost) return;
-
-    // DES measures label text on load; a hidden frame (e.g. a collapsed
-    // section) measures zero and renders the diagram without names.
-    const visibilityWait = waitForVisibleContainer(frame);
-    let cancelled = false;
-    void visibilityWait.promise.then((visible) => {
-      if (!visible || cancelled) return;
-      model.value = xml;
-      form.submit();
-    });
-    return () => {
-      cancelled = true;
-      visibilityWait.cancel();
-    };
-  }, [xml, baseUrl, canPost]);
-
-  return (
-    <div style={{ marginBlock: "var(--pf-t--global--spacer--md, 16px)" }}>
-      <RenderErrorAlert message={renderError} />
-      {session === "signed-out" && !renderError && (
-        <div style={placeholderStyle}>
-          <span>Sign in to Trisotech Digital Enterprise Server to view this diagram.</span>
-          <Button
-            variant="secondary"
-            size="sm"
-            component="a"
-            href={`${baseUrl}/`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Sign in
-          </Button>
-        </div>
-      )}
-      {session === "unreachable" && !renderError && (
-        <div style={placeholderStyle}>
-          <Spinner size="md" aria-hidden />
-          <span>Waiting for Trisotech Digital Enterprise Server…</span>
-        </div>
-      )}
-      {session === "unavailable" && !renderError && (
-        <div style={placeholderStyle}>
-          <span>Trisotech Digital Enterprise Server is not responding.</span>
-          <Button variant="secondary" size="sm" onClick={() => void retryDesSession()}>
-            Try again
-          </Button>
-        </div>
-      )}
-      <form
-        ref={formRef}
-        method="post"
-        encType="multipart/form-data"
-        action={`${baseUrl}/modeler/bpmnviewer/`}
-        target={frameName}
-        rel="noreferrer"
-        hidden
-      >
-        <input ref={modelRef} type="hidden" name="model" />
-      </form>
-      <div
-        hidden={session === "signed-out" || session === "unreachable" || session === "unavailable"}
-        style={{ ...frameBorderStyle, height, minHeight: 200, resize: "vertical", overflow: "hidden" }}
-      >
-        <iframe
-          ref={frameRef}
-          name={frameName}
-          title={title}
-          referrerPolicy="no-referrer"
-          style={{ display: "block", width: "100%", height: "100%", border: 0 }}
-        />
-      </div>
-    </div>
-  );
 }
 
 function BpmnJsViewer({ xml, height, title }: Required<BpmnViewerProps>) {

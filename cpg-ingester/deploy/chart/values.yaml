@@ -120,7 +120,7 @@ pods:
     env:
       bffHost: cpg-ingester-bff:8080
       # Trisotech DES base URL (e.g. https://<tenant>.trisotech.com) for the
-      # BPMN viewer; empty keeps the built-in bpmn.io viewer.
+      # BPMN and DMN viewers; empty keeps the built-in bpmn.io/dmn-js viewers.
       trisotechUrl: ""
     resources:
       requests:

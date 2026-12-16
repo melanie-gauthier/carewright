@@ -5,6 +5,7 @@ import { layoutProcess } from "bpmn-auto-layout";
 import { mergeExpandedSubprocess } from "../utils/mergeExpandedSubprocess.js";
 import { getViewerConfig } from "../viewerConfig";
 import { waitForVisibleContainer } from "../utils/visibility";
+import { xmlParseError } from "../utils/xmlParseError";
 import { TrisotechViewer } from "./TrisotechViewer";
 
 import "bpmn-js/dist/assets/diagram-js.css";
@@ -29,12 +30,9 @@ export interface BpmnViewerProps {
 }
 
 function parseXml(xml: string): Document {
-  const document = new DOMParser().parseFromString(xml, "application/xml");
-  const parserError = document.querySelector("parsererror");
-  if (parserError) {
-    throw new Error(parserError.textContent || "BPMN XML is malformed");
-  }
-  return document;
+  const error = xmlParseError(xml);
+  if (error) throw new Error(error);
+  return new DOMParser().parseFromString(xml, "application/xml");
 }
 
 function hasDiagramInterchange(xml: string): boolean {
@@ -229,6 +227,7 @@ function BpmnJsViewer({ xml, height, title }: Required<BpmnViewerProps>) {
         ref={containerRef}
         role="figure"
         aria-label={title}
+        hidden={importError !== null}
         style={{ width: "100%", height, minHeight: 200, overflow: "hidden" }}
       />
     </>

@@ -79,6 +79,7 @@ function DmnJsDecisionTable({ xml }: DmnDecisionTableProps) {
       )}
       <div
         ref={containerRef}
+        hidden={importError !== null}
         style={{ width: '100%', minHeight: 200, overflow: 'auto' }}
       />
     </>

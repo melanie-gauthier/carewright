@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Alert, Button, Spinner } from "@patternfly/react-core";
 import { retryDesSession, useDesSession } from "../desSession";
 import { waitForVisibleContainer } from "../utils/visibility";
+import { xmlParseError } from "../utils/xmlParseError";
 
 export type TrisotechNotation = "bpmn" | "dmn";
 
@@ -38,12 +39,6 @@ const placeholderStyle = {
   color: "var(--pf-t--global--text--color--subtle, #4d4d4d)",
 } as const;
 
-function malformedXmlError(xml: string): string | null {
-  const document = new DOMParser().parseFromString(xml, "application/xml");
-  const parserError = document.querySelector("parsererror");
-  return parserError ? parserError.textContent || "XML is malformed" : null;
-}
-
 /**
  * Trisotech DES viewer: POSTs the XML unchanged (`model` field) into an
  * embedded frame. The user's DES session cookie authenticates the request, so
@@ -74,7 +69,7 @@ export function TrisotechViewer({
     const model = modelRef.current;
     const frame = frameRef.current;
     if (!xml || !form || !model || !frame) return;
-    const error = malformedXmlError(xml);
+    const error = xmlParseError(xml);
     setRenderError(error);
     if (error || !canPost) return;
 
@@ -141,7 +136,10 @@ export function TrisotechViewer({
         <input ref={modelRef} type="hidden" name="model" />
       </form>
       <div
-        hidden={session === "signed-out" || session === "unreachable" || session === "unavailable"}
+        hidden={
+          renderError !== null ||
+          session === "signed-out" || session === "unreachable" || session === "unavailable"
+        }
         style={{ ...frameBorderStyle, height, minHeight: 200, resize: "vertical", overflow: "hidden" }}
       >
         <iframe

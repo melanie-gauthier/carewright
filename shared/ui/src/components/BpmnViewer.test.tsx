@@ -81,6 +81,7 @@ describe("BpmnViewer", () => {
     render(<BpmnViewer xml="<bpmn:definitions" />);
 
     expect(await screen.findByText("BPMN diagram could not be rendered")).toBeTruthy();
+    expect((screen.getByRole("figure", { hidden: true }) as HTMLElement).hidden).toBe(true);
     expect(mocks.importXML).not.toHaveBeenCalled();
     expect(mocks.layoutProcess).not.toHaveBeenCalled();
   });

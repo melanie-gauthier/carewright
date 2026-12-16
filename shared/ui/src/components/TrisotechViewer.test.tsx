@@ -32,4 +32,14 @@ describe("TrisotechViewer", () => {
     expect(submitted[0]).toEqual({ action: "https://des.example.com/modeler/dmnviewer/", model: xml });
     expect(screen.getByTitle("DMN diagram").tagName).toBe("IFRAME");
   });
+
+  it("hides the empty frame when the XML is malformed", async () => {
+    const submit = vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(() => undefined);
+
+    render(<TrisotechViewer notation="dmn" xml="<text></inputEntry>" baseUrl="https://des.example.com" />);
+
+    expect(await screen.findByText("DMN diagram could not be rendered")).toBeTruthy();
+    expect(screen.getByTitle("DMN diagram").parentElement?.hidden).toBe(true);
+    expect(submit).not.toHaveBeenCalled();
+  });
 });

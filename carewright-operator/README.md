@@ -108,6 +108,11 @@ credential provider is required. Network failures leave affected codes marked
 as unverifiable rather than verified. Other terminology endpoints are not added
 by this rule.
 
+To show BPMN in a Trisotech DES viewer instead of bpmn.io, set
+`spec.ui.extraEnv.TRISOTECH_DES_URL` (a plain `https://` URL) on both CRs. See
+[BPMN viewer](../deploy/README.md#bpmn-viewer-trisotech-des) for the DES-side
+requirements.
+
 ## 5. Check the generated resources
 
 ```sh
